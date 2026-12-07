@@ -11,7 +11,9 @@ jobs:
         run: |
           git clone https://gitlab.com/buildroot.org/buildroot.git
           cd buildroot
-          git checkout $(git tag -l | grep -v rc | sort -V | tail -1)
+          git checkout 2025.02
+          git describe --tags
+          ls configs | grep -E "qemu_aarch64|raspberrypizero2w"
       - name: Configure
         working-directory: buildroot
         run: |
