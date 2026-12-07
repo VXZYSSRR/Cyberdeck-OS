@@ -1,0 +1,50 @@
+name: build-fast
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Alpine kernel and root filesystem
+        run: |
+          set -e
+          BASE=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86
+          curl -fsSL "$BASE/latest-releases.yaml" -o releases.yaml
+          ROOTFS=$(grep -o 'alpine-minirootfs-[0-9.]*-x86.tar.gz' releases.yaml | head -1)
+          NETBOOT=$(grep -o 'alpine-netboot-[0-9.]*-x86.tar.gz' releases.yaml | head -1)
+          echo "$ROOTFS" "$NETBOOT"
+          curl -fsSL "$BASE/$ROOTFS" -o rootfs.tar.gz
+          curl -fsSL "$BASE/$NETBOOT" -o netboot.tar.gz
+          mkdir netboot && tar xzf netboot.tar.gz -C netboot
+          cp "$(find netboot -name 'vmlinuz-lts' | head -1)" docs/vmlinuz
+      - name: Build your OS image
+        run: |
+          set -e
+          cat > inittab <<'EOF'
+          ::sysinit:/bin/mount -t proc proc /proc
+          ::sysinit:/bin/mount -t sysfs sys /sys
+          ::sysinit:/bin/mount -t devtmpfs dev /dev
+          tty1::respawn:/usr/bin/deck
+          ::ctrlaltdel:/sbin/reboot
+          EOF
+          mkdir rootfs
+          sudo tar xzf rootfs.tar.gz -C rootfs
+          sudo mkdir -p rootfs/usr/bin rootfs/dev rootfs/proc rootfs/sys
+          sudo cp -r overlay/. rootfs/
+          sudo chmod +x rootfs/usr/bin/deck
+          sudo cp inittab rootfs/etc/inittab
+          sudo ln -sf bin/busybox rootfs/init
+          cd rootfs
+          sudo sh -c 'find . | cpio -o -H newc -R 0:0 | gzip > ../docs/initrd.img'
+          cd ..
+          sudo chown $USER docs/initrd.img
+          ls -l docs
+      - name: Publish to the web page
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add docs/vmlinuz docs/initrd.img
+          git commit -m "Update fast OS image" || echo "no change"
+          git push
