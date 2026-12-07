@@ -1,0 +1,33 @@
+name: build
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y build-essential libncurses-dev cpio unzip rsync bc file qemu-system-arm
+      - name: Get Buildroot
+        run: |
+          git clone https://gitlab.com/buildroot.org/buildroot.git
+          cd buildroot
+          git checkout $(git tag -l | grep -v rc | sort -V | tail -1)
+      - name: Configure
+        working-directory: buildroot
+        run: |
+          make qemu_aarch64_virt_defconfig
+          echo "BR2_ROOTFS_OVERLAY=\"$GITHUB_WORKSPACE/overlay\"" >> .config
+          echo "BR2_ROOTFS_POST_BUILD_SCRIPT=\"$GITHUB_WORKSPACE/post-build.sh\"" >> .config
+          make olddefconfig
+      - name: Build
+        working-directory: buildroot
+        run: make -j$(nproc)
+      - name: Boot test
+        working-directory: buildroot
+        run: timeout 120 ./output/images/start-qemu.sh < /dev/null 2>&1 | tee boot.log || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deckos
+          path: |
+            buildroot/output/images/*
+            buildroot/boot.log
