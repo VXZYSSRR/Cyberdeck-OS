@@ -1,17 +1,185 @@
 #!/bin/sh
-clear
-echo "=== DECK OS v0.1 ==="
-echo "type 'help' for commands"
+# DECK OS v0.2 - coloured menu + file browser
+export TERM=linux
+mkdir -p /tmp 2>/dev/null
+
+E=$(printf '\033')
+RST="${E}[0m"
+BOLD="${E}[1m"
+DIM="${E}[2m"
+RED="${E}[1;31m"
+GRN="${E}[1;32m"
+YEL="${E}[1;33m"
+BLU="${E}[1;34m"
+MAG="${E}[1;35m"
+CYN="${E}[1;36m"
+WHT="${E}[1;37m"
+GRY="${E}[0;37m"
+# full-width section bars (white text on a coloured background)
+BG_MAG="${E}[1;37;45m"
+BG_BLU="${E}[1;37;44m"
+BG_GRN="${E}[1;37;42m"
+BG_YEL="${E}[1;30;43m"
+BG_RED="${E}[1;37;41m"
+BG_CYN="${E}[1;30;46m"
+
+# header "title" "bar colour"
+header() {
+  clear
+  printf '%s %-78.78s %s\n' "$2" "$1" "$RST"
+}
+
+# footer "text"
+footer() {
+  printf '\n%s%s%s\n' "$DIM$CYN" "$1" "$RST"
+}
+
+pause() {
+  printf '\n%s[Enter] to continue%s ' "$DIM$CYN" "$RST"
+  read -r _ || return
+}
+
+# ---------- text viewer ----------
+view_file() {
+  f="$1"
+  if [ ! -r "$f" ]; then
+    printf '%sCannot read that file.%s\n' "$RED" "$RST"; pause; return
+  fi
+  if [ "$(head -c 512 "$f" 2>/dev/null | tr -d '[:print:][:space:]' | wc -c)" -gt 0 ]; then
+    printf '%sThat looks like a binary file, not showing it.%s\n' "$YEL" "$RST"; pause; return
+  fi
+  total=$(wc -l < "$f")
+  start=1
+  while true; do
+    header "VIEW  $f" "$BG_CYN"
+    end=$((start + 19))
+    sed -n "${start},${end}p" "$f" | cut -c1-79
+    [ "$end" -gt "$total" ] && end=$total
+    footer "[Enter] next page   [b] back a page   [q] close      lines $start-$end of $total"
+    read -r k || return
+    case "$k" in
+      q) return ;;
+      b) start=$((start - 20)); [ "$start" -lt 1 ] && start=1 ;;
+      *) if [ $((start + 20)) -le "$total" ]; then start=$((start + 20)); else return; fi ;;
+    esac
+  done
+}
+
+# ---------- file browser ----------
+browse() {
+  dir="${1:-/}"
+  off=0
+  while true; do
+    cd "$dir" 2>/dev/null || { dir=/; cd /; }
+    dir=$(pwd)
+    ls -1A > /tmp/deck.ls 2>/dev/null
+    count=$(wc -l < /tmp/deck.ls)
+    header "FILES  $dir" "$BG_BLU"
+    printf '%s  %s item(s)   showing %s-%s%s\n\n' "$GRY" "$count" "$((off + 1))" "$((off + 15 > count ? count : off + 15))" "$RST"
+    i=$off
+    sed -n "$((off + 1)),$((off + 15))p" /tmp/deck.ls | while IFS= read -r name; do
+      i=$((i + 1))
+      if [ -L "$name" ] && [ ! -d "$name" ]; then
+        col="$MAG"; tag="link"; sz=""
+      elif [ -d "$name" ]; then
+        col="$CYN"; tag="<DIR>"; sz=""; name="$name/"
+      elif [ -x "$name" ]; then
+        col="$GRN"; tag="exec"; sz=$(wc -c < "$name" 2>/dev/null)
+      else
+        case "$name" in
+          .*) col="$DIM$WHT" ;;
+          *.txt|*.md|*.conf|*.sh|*.log) col="$YEL" ;;
+          *) col="$WHT" ;;
+        esac
+        tag="file"; sz=$(wc -c < "$name" 2>/dev/null)
+      fi
+      printf '  %s%3s%s  %s%-5s%s %8s  %s%s%s\n' "$BLU" "$i" "$RST" "$DIM" "$tag" "$RST" "$sz" "$col" "$name" "$RST"
+    done
+    footer "[number] open   [e number] edit   [u] up   [/] root   [h] home   [n]/[p] page   [q] back"
+    printf '%sfiles>%s ' "$BLU" "$RST"
+    read -r a b || return
+    case "$a" in
+      q) cd /; return ;;
+      u) dir=$(dirname "$dir"); off=0 ;;
+      /) dir=/; off=0 ;;
+      h) dir="${HOME:-/}"; off=0 ;;
+      n) [ $((off + 15)) -lt "$count" ] && off=$((off + 15)) ;;
+      p) off=$((off - 15)); [ "$off" -lt 0 ] && off=0 ;;
+      e)
+        case "$b" in
+          ''|*[!0-9]*) ;;
+          *)
+            if [ "$b" -ge 1 ] && [ "$b" -le "$count" ]; then
+              name=$(sed -n "${b}p" /tmp/deck.ls)
+              [ -f "$name" ] && vi "$name"
+            fi ;;
+        esac ;;
+      ''|*[!0-9]*) ;;
+      *)
+        if [ "$a" -ge 1 ] && [ "$a" -le "$count" ]; then
+          name=$(sed -n "${a}p" /tmp/deck.ls)
+          if [ -d "$name" ]; then
+            dir="$dir/$name"; off=0
+          elif [ -f "$name" ]; then
+            view_file "$name"
+          else
+            printf '%sNot a regular file or folder.%s\n' "$YEL" "$RST"; pause
+          fi
+        fi ;;
+    esac
+  done
+}
+
+# ---------- system info ----------
+sysinfo() {
+  header "SYSTEM INFO" "$BG_GRN"
+  printf '\n'
+  printf '  %sDate/time%s  %s\n' "$GRN" "$RST" "$(date)"
+  printf '  %sKernel   %s  %s\n' "$GRN" "$RST" "$(uname -sr)"
+  printf '  %sMachine  %s  %s\n' "$GRN" "$RST" "$(uname -m)"
+  printf '  %sUptime   %s %s\n' "$GRN" "$RST" "$(uptime)"
+  printf '\n  %sMemory (MB)%s\n' "$YEL" "$RST"
+  free -m 2>/dev/null | sed 's/^/    /'
+  printf '\n  %sDisk%s\n' "$YEL" "$RST"
+  df -h / 2>/dev/null | sed 's/^/    /'
+  pause
+}
+
+# ---------- confirm ----------
+confirm() {
+  printf '%s%s [y/N]%s ' "$YEL" "$1" "$RST"
+  read -r ans || return 1
+  [ "$ans" = "y" ] || [ "$ans" = "Y" ]
+}
+
+# ---------- main menu ----------
+item() {
+  printf '   %s[%s]%s  %s%s%s\n' "$3" "$1" "$RST" "$3" "$2" "$RST"
+}
+
 while true; do
-  printf "deck> "
-  read cmd || continue
-  case "$cmd" in
-    help) echo "help, time, sh, reboot, off" ;;
-    time) date ;;
-    sh) /bin/sh ;;
-    reboot) reboot ;;
-    off) poweroff ;;
-    "") ;;
-    *) echo "unknown: $cmd" ;;
+  cd /
+  header "CYBERDECK OS v0.2        $(date '+%a %d %b  %H:%M')" "$BG_MAG"
+  printf '\n'
+  item 1 "File browser" "$CYN"
+  item 2 "System info" "$GRN"
+  item 3 "Shell" "$YEL"
+  item 4 "Reboot" "$MAG"
+  item 5 "Power off" "$RED"
+  footer "type a number and press Enter"
+  printf '%sdeck>%s ' "$MAG" "$RST"
+  read -r choice || exit 0
+  case "$choice" in
+    1) browse / ;;
+    2) sysinfo ;;
+    3)
+      header "SHELL  (type 'exit' to return)" "$BG_YEL"
+      printf '\n'
+      /bin/sh
+      ;;
+    4) confirm "Reboot now?" && reboot ;;
+    5) confirm "Power off now?" && poweroff ;;
+    help) printf '1 files, 2 info, 3 shell, 4 reboot, 5 off\n'; pause ;;
+    *) ;;
   esac
 done
