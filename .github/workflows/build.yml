@@ -1,0 +1,31 @@
+name: Build deck image
+on: workflow_dispatch
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Kali image
+        run: |
+          wget -O kali.img.xz "PASTE_KALI_IMAGE_LINK_HERE"
+          unxz kali.img.xz
+
+      - name: Customize image
+        uses: pguyot/arm-runner-action@v2
+        with:
+          base_image: file://${{ github.workspace }}/kali.img
+          image_additional_mb: 4096
+          cpu: cortex-a7
+          copy_artifact_path: ""
+          commands: |
+            bash customize.sh
+
+      - name: Compress
+        run: xz -T0 kali.img
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deck-image
+          path: kali.img.xz
