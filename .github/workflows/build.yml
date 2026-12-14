@@ -5,27 +5,44 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Download Kali image
+      - name: Find newest Kali Pi Zero 2 W image
+        id: find
         run: |
-          wget -O kali.img.xz "PASTE_KALI_IMAGE_LINK_HERE"
-          unxz kali.img.xz
+          BASE=https://kali.download/arm-images/
+          VER=$(curl -s "$BASE" | grep -o 'kali-[0-9]\{4\}\.[0-9]*' | sort -uV | tail -1)
+          FILE="kali-linux-${VER#kali-}-raspberry-pi-zero-2-w-armhf.img.xz"
+          URL="$BASE$VER/$FILE"
+          echo "Newest image: $URL"
+          curl -sfI "$URL" > /dev/null || { echo "URL not found: $URL"; exit 1; }
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
 
       - name: Customize image
+        id: arm
         uses: pguyot/arm-runner-action@v2
         with:
-          base_image: file://${{ github.workspace }}/kali.img
+          base_image: ${{ steps.find.outputs.url }}
           image_additional_mb: 4096
           cpu: cortex-a7
-          copy_artifact_path: ""
+          shrink_image: false
           commands: |
-            bash customize.sh
+            export DEBIAN_FRONTEND=noninteractive
+            apt update
+            apt install -y kali-linux-headless tmux mpv ranger cmus w3m
+            systemctl enable ssh
+            echo "deck" > /etc/hostname
+            mkdir -p /home/kali/.config/mpv
+            printf "vo=drm\nhwdec=auto\n" > /home/kali/.config/mpv/mpv.conf
+            chown -R 1000:1000 /home/kali/.config
 
-      - name: Compress
-        run: xz -T0 kali.img
+      - name: Locate and compress image
+        run: |
+          IMG=$(find "$GITHUB_WORKSPACE" /home/runner -name "*.img" -size +500M 2>/dev/null | head -1)
+          echo "Found image: $IMG"
+          xz -T0 -k "$IMG"
+          mv "$IMG.xz" "$GITHUB_WORKSPACE/deck.img.xz"
 
       - uses: actions/upload-artifact@v4
         with:
           name: deck-image
-          path: kali.img.xz
+          path: deck.img.xz
+          compression-level: 0
