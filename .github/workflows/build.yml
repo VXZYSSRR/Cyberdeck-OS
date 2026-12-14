@@ -23,7 +23,6 @@ jobs:
           base_image: ${{ steps.find.outputs.url }}
           image_additional_mb: 4096
           cpu: cortex-a7
-          shrink_image: false
           commands: |
             export DEBIAN_FRONTEND=noninteractive
             apt update
